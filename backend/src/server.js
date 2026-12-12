@@ -18,12 +18,6 @@ import publicChatRoutes from './routes/publicChat.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
 
 
-// Validate essential environment variables
-if (!process.env.APP_MONGO_URI) {
-  console.error("FATAL ERROR: Make sure APP_MONGO_URI is defined in your .env file.");
-  process.exit(1);
-}
-
 const app = express();
 const PORT = process.env.PORT || 3001;
 
@@ -33,13 +27,15 @@ app.use(cors()); // Allow all origins for production deployment
 app.use(express.json()); // To parse JSON request bodies
 
 // --- Database Connections ---
-// Connection for Application Data (Users, etc.)
-mongoose.connect(process.env.APP_MONGO_URI)
-  .then(() => console.log('✅ Connected to Application Database (ai_platform_db).'))
-  .catch(err => {
-    console.error('❌ Application DB Connection Error:', err);
-    process.exit(1);
-  });
+// Keep the web server available so the landing page can load when the database
+// is temporarily unavailable. Database-backed API requests still require MongoDB.
+if (process.env.APP_MONGO_URI) {
+  mongoose.connect(process.env.APP_MONGO_URI)
+    .then(() => console.log('✅ Connected to Application Database (ai_platform_db).'))
+    .catch(err => console.error('❌ Application DB Connection Error:', err));
+} else {
+  console.error('❌ APP_MONGO_URI is not configured; database-backed API requests will be unavailable.');
+}
 
 // Note: The RAG DB connection will be handled by LangChain's MongoDB loaders directly.
 
@@ -48,17 +44,19 @@ import { getCollection } from './utils/chromaClient.js';
 import { getEmbeddings } from './custom-embeddings.js';
 
 // Warmup: Pre-initialize connections to eliminate cold-start latency
-Promise.all([
-  getCollection(),
-  Promise.resolve(getEmbeddings()) // Warmup embeddings client
-]).then(([collection]) => {
+Promise.resolve().then(() => Promise.all([
+  Promise.resolve().then(() => getCollection()),
+  Promise.resolve().then(() => getEmbeddings())
+])).then(([collection]) => {
   console.log(`✅ Connected to ChromaDB Cloud (Collection: ${collection.name}).`);
   console.log('✅ Embeddings client warmed up.');
 }).catch(err => {
-  console.error('❌ Warmup Error:', err);
+  console.error('❌ AI services warmup failed; the landing page will remain available:', err);
 });
 
 // --- API Routes ---
+
+app.get('/health', (_req, res) => res.status(200).send('ok'));
 
 app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
